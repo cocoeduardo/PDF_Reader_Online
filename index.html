@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Retro Terminal PDF Reader - Interactive</title>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&family=Roboto+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+    <style>
+        :root {
+            --bg-color: #0d0d0d;
+            --accent-orange: #ff8c00;
+            --border-color: #333333;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--accent-orange);
+            font-family: 'Roboto Mono', 'Roboto', monospace;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        header {
+            padding: 0.8rem 1rem;
+            border-bottom: 1px solid var(--accent-orange);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #1a1a1a;
+            z-index: 10;
+        }
+
+        .terminal-prompt::before {
+            content: "root@terminal:~$ ";
+            color: var(--accent-orange);
+        }
+
+        main {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+            gap: 1rem;
+            padding: 1rem;
+        }
+
+        #viewer-container {
+            flex: 2;
+            background: #000;
+            border: 2px solid var(--border-color);
+            border-radius: 4px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            position: relative;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.8);
+            display: flex;
+            justify-content: center;
+        }
+
+        /* Capa de redimensionamiento */
+        #resize-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 50;
+            color: var(--accent-orange);
+            font-size: 1.2rem;
+            letter-spacing: 2px;
+        }
+
+        .dots::after {
+            content: '...';
+            display: inline-block;
+            width: 20px;
+            animation: dots 1.5s steps(4, end) infinite;
+        }
+
+        @keyframes dots {
+            0%, 20% { content: ''; }
+            40% { content: '.'; }
+            60% { content: '..'; }
+            80%, 100% { content: '...'; }
+        }
+
+        #pdf-canvas-container {
+            position: relative;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100%;
+        }
+
+        canvas {
+            max-width: 100%;
+            height: auto !important;
+        }
+
+        .text-layer {
+            position: absolute;
+            top: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            pointer-events: auto; 
+        }
+
+        .text-item {
+            position: absolute;
+            color: transparent;
+            cursor: pointer;
+            z-index: 6;
+        }
+        
+        .text-item:hover {
+            background: rgba(255, 140, 0, 0.1);
+        }
+
+        .highlight {
+            background-color: rgba(255, 140, 0, 0.35);
+            border-bottom: 2px solid var(--accent-orange);
+            position: absolute;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        #controls-panel {
+            flex: 1;
+            max-width: 380px;
+            border: 1px solid var(--accent-orange);
+            padding: 1.2rem;
+            background: #151515;
+            display: flex;
+            flex-direction: column;
+            gap: 1.2rem;
+            box-shadow: 5px 5px 0px var(--accent-orange);
+            overflow-y: auto;
+        }
+
+        .control-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.4rem;
+        }
+
+        label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #888;
+        }
+
+        input[type="range"] {
+            appearance: none;
+            background: #333;
+            height: 4px;
+            outline: none;
+        }
+
+        input[type="range"]::-webkit-slider-thumb {
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            background: var(--accent-orange);
+            cursor: pointer;
+            border-radius: 50%;
+        }
+
+        button {
+            background: transparent;
+            border: 1px solid var(--accent-orange);
+            color: var(--accent-orange);
+            padding: 8px;
+            font-family: 'Roboto Mono', monospace;
+            cursor: pointer;
+            text-transform: uppercase;
+            font-size: 0.85rem;
+        }
+
+        button:hover:not(:disabled) {
+            background: var(--accent-orange);
+            color: black;
+        }
+
+        button:disabled {
+            border-color: #444;
+            color: #444;
+            cursor: not-allowed;
+        }
+
+        #drop-zone {
+            border: 2px dashed var(--accent-orange);
+            padding: 5rem 2rem;
+            text-align: center;
+            cursor: pointer;
+            width: 80%;
+            margin-top: 5rem;
+            background: rgba(255, 140, 0, 0.05);
+            transition: all 0.3s ease;
+            z-index: 100;
+        }
+
+        #drop-zone.dragover {
+            background: rgba(255, 140, 0, 0.2);
+            border-style: solid;
+        }
+
+        .page-nav {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 15px;
+            margin-top: 10px;
+        }
+
+        body::after {
+            content: " ";
+            display: block;
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.15) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.03), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.03));
+            z-index: 9999;
+            background-size: 100% 2px, 3px 100%;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="terminal-prompt">PDF_VOICE_CORE_v3.4</div>
+    <div id="clock">00:00:00</div>
+</header>
+
+<main>
+    <div id="viewer-container">
+        <!-- Overlay de Redimensionamiento -->
+        <div id="resize-overlay">
+            <div>REDIMENSIONANDO<span class="dots"></span></div>
+        </div>
+
+        <div id="pdf-canvas-container">
+            <div id="drop-zone">
+                [ ARRASTRA TU PDF AQUÍ ]<br>
+                <span style="font-size: 0.7rem; margin-top: 10px; display: block;">VELOCIDAD DINÁMICA HABILITADA</span>
+            </div>
+            <canvas id="pdf-render"></canvas>
+            <div id="text-layer" class="text-layer"></div>
+        </div>
+    </div>
+
+    <aside id="controls-panel">
+        <div class="control-group">
+            <label>Navegación Visual</label>
+            <div class="page-nav">
+                <button id="prev-page"> << </button>
+                <span>PAG <span id="page-num">0</span> / <span id="page-count">0</span></span>
+                <button id="next-page"> >> </button>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <label>Estado del Sistema</label>
+            <div id="system-status" style="color: #fff; font-size: 0.9rem;">ESPERANDO ARCHIVO...</div>
+        </div>
+
+        <div class="control-group">
+            <label>Velocidad (<span id="rate-val">1.0</span>x)</label>
+            <input type="range" id="rate-slider" min="0.5" max="2.5" step="0.1" value="1.0">
+        </div>
+
+        <div class="control-group">
+            <label>Voz</label>
+            <select id="voice-select" style="background: #222; color: var(--accent-orange); border: 1px solid #444; padding: 5px; font-family: inherit; font-size: 0.8rem; width: 100%;">
+            </select>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <button id="btn-play" disabled>REPRODUCIR</button>
+            <button id="btn-pause" disabled>PAUSAR</button>
+        </div>
+        
+        <button id="btn-stop" disabled>DETENER LECTURA</button>
+        <button id="btn-reset" style="border-color: #666; color: #666; font-size: 0.7rem;">ABRIR NUEVO ARCHIVO</button>
+
+        <div style="border-top: 1px solid #333; padding-top: 10px; font-size: 0.7rem; color: #666;">
+            > VELOCIDAD EN TIEMPO REAL: OK<br>
+            > EVITAR PARPADEO RESIZE: OK<br>
+            > TIP: CAMBIA LA VELOCIDAD MIENTRAS ESCUCHAS
+        </div>
+    </aside>
+</main>
+
+<input type="file" id="file-input" accept="application/pdf" style="display: none;">
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+
+    const dropZone = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('file-input');
+    const canvas = document.getElementById('pdf-render');
+    const ctx = canvas.getContext('2d');
+    const textLayer = document.getElementById('text-layer');
+    const rateSlider = document.getElementById('rate-slider');
+    const rateVal = document.getElementById('rate-val');
+    const voiceSelect = document.getElementById('voice-select');
+    const btnPlay = document.getElementById('btn-play');
+    const btnPause = document.getElementById('btn-pause');
+    const btnStop = document.getElementById('btn-stop');
+    const btnReset = document.getElementById('btn-reset');
+    const statusText = document.getElementById('system-status');
+    const pageNumDisplay = document.getElementById('page-num');
+    const pageCountDisplay = document.getElementById('page-count');
+    const resizeOverlay = document.getElementById('resize-overlay');
+
+    let pdfDoc = null;
+    let currentPage = 1;
+    let synth = window.speechSynthesis;
+    let utterance = null;
+    let isPaused = false;
+    let isRendering = false;
+    
+    let pageDataMap = new Map(); 
+    let fullTextContent = ""; 
+    let charOffsetMap = []; 
+    let lastCharIndex = 0;
+
+    // --- Gestión de Voces ---
+    function loadVoices() {
+        const voices = synth.getVoices();
+        voiceSelect.innerHTML = '';
+        const sorted = voices.sort((a, b) => a.lang.localeCompare(b.lang));
+        sorted.forEach(voice => {
+            const option = document.createElement('option');
+            option.textContent = `${voice.name} (${voice.lang})`;
+            option.value = voice.name;
+            if (voice.lang.includes('es-ES')) option.selected = true;
+            voiceSelect.appendChild(option);
+        });
+    }
+    if (speechSynthesis.onvoiceschanged !== undefined) speechSynthesis.onvoiceschanged = loadVoices;
+    loadVoices();
+
+    // --- Drag & Drop ---
+    window.addEventListener('dragover', (e) => e.preventDefault(), false);
+    window.addEventListener('drop', (e) => e.preventDefault(), false);
+
+    dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.add('dragover');
+    });
+
+    dropZone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove('dragover');
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dropZone.classList.remove('dragover');
+        handleFile(e.dataTransfer.files[0]);
+    });
+
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => handleFile(e.target.files[0]));
+
+    async function handleFile(file) {
+        if (!file || file.type !== 'application/pdf') {
+            statusText.textContent = "ERROR: ARCHIVO NO VÁLIDO";
+            return;
+        }
+        
+        resetSystem();
+        statusText.textContent = "CARGANDO BINARIOS...";
+        
+        try {
+            const arrayBuffer = await file.arrayBuffer();
+            pdfDoc = await pdfjsLib.getDocument(arrayBuffer).promise;
+            
+            pageCountDisplay.textContent = pdfDoc.numPages;
+            dropZone.style.display = 'none';
+            
+            let currentTotalLength = 0;
+            for (let i = 1; i <= pdfDoc.numPages; i++) {
+                statusText.textContent = `INDEXANDO PG ${i}/${pdfDoc.numPages}`;
+                const page = await pdfDoc.getPage(i);
+                const content = await page.getTextContent();
+                
+                const items = content.items.map(item => ({
+                    text: item.str,
+                    transform: item.transform,
+                    width: item.width,
+                    height: item.height
+                }));
+
+                const pageText = items.map(it => it.text).join(' ') + " ";
+                
+                pageDataMap.set(i, { 
+                    items, 
+                    text: pageText,
+                    charStart: currentTotalLength 
+                });
+                
+                charOffsetMap.push({
+                    start: currentTotalLength,
+                    end: currentTotalLength + pageText.length,
+                    pageNum: i
+                });
+
+                fullTextContent += pageText;
+                currentTotalLength += pageText.length;
+            }
+
+            currentPage = 1;
+            await renderPage(1);
+            
+            btnPlay.disabled = false;
+            btnStop.disabled = false;
+            statusText.textContent = "SISTEMA ONLINE";
+        } catch (err) {
+            statusText.textContent = "ERROR AL PROCESAR PDF";
+            console.error(err);
+        }
+    }
+
+    async function renderPage(num) {
+        if (!pdfDoc || isRendering) return;
+        isRendering = true;
+        currentPage = num;
+        pageNumDisplay.textContent = num;
+        
+        try {
+            const page = await pdfDoc.getPage(num);
+            const containerWidth = document.getElementById('viewer-container').clientWidth - 40;
+            const unscaledViewport = page.getViewport({ scale: 1 });
+            const scale = containerWidth / unscaledViewport.width;
+            
+            const viewport = page.getViewport({ scale: scale });
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            const renderContext = { canvasContext: ctx, viewport: viewport };
+            await page.render(renderContext).promise;
+
+            textLayer.style.width = `${viewport.width}px`;
+            textLayer.style.height = `${viewport.height}px`;
+            textLayer.innerHTML = ''; 
+            
+            const data = pageDataMap.get(num);
+            if (data) {
+                let runningCharIndex = data.charStart;
+                
+                data.renderItems = data.items.map(item => {
+                    const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+                    const itemObj = {
+                        text: item.text,
+                        x: tx[4],
+                        y: tx[5] - (item.height * scale * 0.8),
+                        w: item.width * scale,
+                        h: item.height * scale,
+                        globalIndex: runningCharIndex
+                    };
+                    
+                    const el = document.createElement('div');
+                    el.className = 'text-item';
+                    el.style.left = `${itemObj.x}px`;
+                    el.style.top = `${itemObj.y}px`;
+                    el.style.width = `${itemObj.w}px`;
+                    el.style.height = `${itemObj.h}px`;
+                    el.onclick = (e) => {
+                        e.stopPropagation();
+                        jumpToText(itemObj.globalIndex);
+                    };
+                    
+                    textLayer.appendChild(el);
+                    runningCharIndex += (item.text.length + 1);
+                    return itemObj;
+                });
+            }
+        } finally {
+            isRendering = false;
+        }
+    }
+
+    function jumpToText(index) {
+        lastCharIndex = index;
+        const textToRead = fullTextContent.substring(index);
+        synth.cancel();
+        isPaused = false;
+        btnPause.textContent = "PAUSAR";
+        startReading(textToRead, index);
+    }
+
+    function startReading(customText = null, offset = 0) {
+        if (isPaused) {
+            synth.resume();
+            isPaused = false;
+            return;
+        }
+
+        synth.cancel();
+        const text = customText || fullTextContent;
+        utterance = new SpeechSynthesisUtterance(text);
+        
+        const voiceName = voiceSelect.value;
+        utterance.voice = synth.getVoices().find(v => v.name === voiceName);
+        utterance.rate = parseFloat(rateSlider.value);
+
+        utterance.onboundary = (event) => {
+            if (event.name === 'word') {
+                syncUI(event.charIndex + offset);
+            }
+        };
+
+        utterance.onstart = () => {
+            btnPause.disabled = false;
+            btnPlay.disabled = true;
+            statusText.textContent = "LEYENDO...";
+        };
+
+        utterance.onend = () => {
+            statusText.textContent = "FIN DE LECTURA";
+            btnPlay.disabled = false;
+            btnPause.disabled = true;
+        };
+
+        synth.speak(utterance);
+    }
+
+    function syncUI(charIndex) {
+        lastCharIndex = charIndex;
+        const pageInfo = charOffsetMap.find(p => charIndex >= p.start && charIndex < p.end);
+        if (!pageInfo) return;
+
+        if (pageInfo.pageNum !== currentPage) {
+            renderPage(pageInfo.pageNum);
+        }
+
+        const data = pageDataMap.get(pageInfo.pageNum);
+        if (!data || !data.renderItems) return;
+        
+        const foundItem = data.renderItems.find(item => 
+            charIndex >= item.globalIndex && charIndex < (item.globalIndex + item.text.length + 1)
+        );
+
+        if (foundItem) {
+            const oldHighlight = textLayer.querySelector('.highlight');
+            if (oldHighlight) oldHighlight.remove();
+            
+            const rect = document.createElement('div');
+            rect.className = 'highlight';
+            rect.style.left = `${foundItem.x}px`;
+            rect.style.top = `${foundItem.y}px`;
+            rect.style.width = `${foundItem.w}px`;
+            rect.style.height = `${foundItem.h}px`;
+            textLayer.appendChild(rect);
+            
+            const container = document.getElementById('viewer-container');
+            const rectTop = foundItem.y;
+            const scrollPos = container.scrollTop;
+            const viewHeight = container.clientHeight;
+
+            if (rectTop < scrollPos || rectTop > (scrollPos + viewHeight - 50)) {
+                rect.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+    }
+
+    function resetSystem() {
+        synth.cancel();
+        pdfDoc = null;
+        pageDataMap.clear();
+        fullTextContent = "";
+        charOffsetMap = [];
+        lastCharIndex = 0;
+        currentPage = 1;
+        isPaused = false;
+        textLayer.innerHTML = '';
+        if (canvas.width > 0 && canvas.height > 0) ctx.clearRect(0, 0, canvas.width, canvas.height);
+        btnPlay.disabled = true;
+        btnPause.disabled = true;
+        btnStop.disabled = true;
+        btnPause.textContent = "PAUSAR";
+        pageNumDisplay.textContent = "0";
+        pageCountDisplay.textContent = "0";
+    }
+
+    // --- Navegación ---
+    document.getElementById('prev-page').onclick = () => {
+        if (currentPage > 1) {
+            const newPage = currentPage - 1;
+            const targetPageData = charOffsetMap.find(p => p.pageNum === newPage);
+            if (targetPageData) {
+                if (synth.speaking) {
+                    jumpToText(targetPageData.start);
+                } else {
+                    renderPage(newPage);
+                    lastCharIndex = targetPageData.start;
+                }
+            }
+        }
+    };
+    document.getElementById('next-page').onclick = () => {
+        if (currentPage < pdfDoc.numPages) {
+            const newPage = currentPage + 1;
+            const targetPageData = charOffsetMap.find(p => p.pageNum === newPage);
+            if (targetPageData) {
+                if (synth.speaking) {
+                    jumpToText(targetPageData.start);
+                } else {
+                    renderPage(newPage);
+                    lastCharIndex = targetPageData.start;
+                }
+            }
+        }
+    };
+
+    btnPlay.onclick = () => startReading(fullTextContent.substring(lastCharIndex), lastCharIndex);
+    
+    btnPause.onclick = () => {
+        if (synth.speaking && !isPaused) {
+            synth.pause();
+            isPaused = true;
+            btnPause.textContent = "REANUDAR";
+            statusText.textContent = "SISTEMA EN PAUSA";
+        } else if (isPaused) {
+            synth.resume();
+            isPaused = false;
+            btnPause.textContent = "PAUSAR";
+            statusText.textContent = "LEYENDO...";
+        }
+    };
+    
+    btnStop.onclick = () => {
+        synth.cancel();
+        isPaused = false;
+        lastCharIndex = 0;
+        const h = textLayer.querySelector('.highlight');
+        if (h) h.remove();
+        btnPlay.disabled = false;
+        btnPause.disabled = true;
+        btnPause.textContent = "PAUSAR";
+        statusText.textContent = "REINICIADO";
+    };
+
+    btnReset.onclick = () => {
+        resetSystem();
+        dropZone.style.display = 'block';
+        statusText.textContent = "ESPERANDO ARCHIVO...";
+    };
+
+    // --- Cambio de velocidad en tiempo real ---
+    rateSlider.oninput = () => {
+        rateVal.textContent = rateSlider.value;
+    };
+
+    rateSlider.onchange = () => {
+        if (synth.speaking && !isPaused) {
+            jumpToText(lastCharIndex);
+        }
+    };
+
+    voiceSelect.onchange = () => {
+        if (synth.speaking && !isPaused) {
+            jumpToText(lastCharIndex);
+        }
+    };
+
+    setInterval(() => {
+        document.getElementById('clock').textContent = new Date().toLocaleTimeString();
+    }, 1000);
+
+    // --- MANEJO DE REDIMENSIONADO SIN PARPADEO ---
+    let resizeTimer;
+    window.addEventListener('resize', () => {
+        if (!pdfDoc) return;
+
+        // Mostrar mensaje de redimensionando y ocultar canvas inmediatamente
+        resizeOverlay.style.display = 'flex';
+        canvas.style.visibility = 'hidden';
+        textLayer.style.visibility = 'hidden';
+
+        // Cancelar el timer previo
+        clearTimeout(resizeTimer);
+
+        // Solo ejecutar el renderizado pesado cuando el usuario termina de redimensionar
+        resizeTimer = setTimeout(async () => {
+            await renderPage(currentPage);
+            
+            // Ocultar mensaje y volver a mostrar contenido
+            resizeOverlay.style.display = 'none';
+            canvas.style.visibility = 'visible';
+            textLayer.style.visibility = 'visible';
+            
+            // Si estaba leyendo, re-sincronizar el resaltado
+            if (synth.speaking) {
+                syncUI(lastCharIndex);
+            }
+        }, 300); // 300ms de calma antes de renderizar
+    });
+
+</script>
+</body>
+</html>
